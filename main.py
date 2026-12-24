@@ -58,17 +58,16 @@ def run(job_id, image_path, quality):
         if "/preprocess_image" in api:
             out = call("/preprocess_image", image=clean, input=clean)
             clean = handle_file(out["path"] if isinstance(out, dict) else out)
-        job["step"] = "3D আকৃতি তৈরি হচ্ছে (লাইনে অপেক্ষা হতে পারে)"
+        job["step"] = "3D মডেল তৈরি হচ্ছে (কয়েক মিনিট লাগতে পারে)"
         res, faces, tex = ("512", 100000, 1024) if quality == "fast" else ("1024", 300000, 2048)
-        call("/image_to_3d", image=clean, seed=random.randint(0, 2**31 - 1), resolution=res,
+        result = call("/generate_glb", image=clean, seed=random.randint(0, 2**31 - 1), resolution=res,
              ss_guidance_strength=7.5, ss_guidance_rescale=0.7, ss_sampling_steps=12, ss_rescale_t=5.0,
              shape_slat_guidance_strength=7.5, shape_slat_guidance_rescale=0.5,
              shape_slat_sampling_steps=12, shape_slat_rescale_t=3.0,
              tex_slat_guidance_strength=1.0, tex_slat_guidance_rescale=0.0,
-             tex_slat_sampling_steps=12, tex_slat_rescale_t=3.0)
-        job["step"] = "রং বসিয়ে GLB ফাইল বানানো হচ্ছে"
-        result = call("/extract_glb", decimation_target=faces, texture_size=tex)
-        glb = result[-1]
+             tex_slat_sampling_steps=12, tex_slat_rescale_t=3.0,
+             decimation_target=faces, texture_size=tex)
+        glb = result[-1] if isinstance(result, (list, tuple)) else result
         glb = glb["path"] if isinstance(glb, dict) else glb
         shutil.copy(glb, OUT / f"{job_id}.glb")
         job.update(state="done", step="তৈরি হয়েছে")
