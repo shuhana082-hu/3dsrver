@@ -12,7 +12,10 @@ BASE = Path(__file__).parent
 OUT = Path(tempfile.gettempdir()) / "models"
 OUT.mkdir(exist_ok=True)
 
-SPACE = os.getenv("SPACE_ID", "microsoft/TRELLIS.2")
+SPACE = os.getenv("SPACE_ID", "").strip()
+# microsoft/TRELLIS.2 প্রতি মডেলে ৩৬০ সেকেন্ড GPU চায়, ফ্রি অ্যাকাউন্টে তা হয় না
+if SPACE in ("", "microsoft/TRELLIS.2"):
+    SPACE = "trellis-community/TRELLIS"
 TOKEN = os.getenv("HF_TOKEN") or None
 CODE = os.getenv("ACCESS_CODE", "")
 
@@ -59,14 +62,13 @@ def run(job_id, image_path, quality):
             out = call("/preprocess_image", image=clean, input=clean)
             clean = handle_file(out["path"] if isinstance(out, dict) else out)
         job["step"] = "3D মডেল তৈরি হচ্ছে (কয়েক মিনিট লাগতে পারে)"
-        res, faces, tex = ("512", 100000, 1024) if quality == "fast" else ("1024", 300000, 2048)
-        result = call("/generate_glb", image=clean, seed=random.randint(0, 2**31 - 1), resolution=res,
-             ss_guidance_strength=7.5, ss_guidance_rescale=0.7, ss_sampling_steps=12, ss_rescale_t=5.0,
-             shape_slat_guidance_strength=7.5, shape_slat_guidance_rescale=0.5,
-             shape_slat_sampling_steps=12, shape_slat_rescale_t=3.0,
-             tex_slat_guidance_strength=1.0, tex_slat_guidance_rescale=0.0,
-             tex_slat_sampling_steps=12, tex_slat_rescale_t=3.0,
-             decimation_target=faces, texture_size=tex)
+        tex = 512 if quality == "fast" else 1024
+        result = call("/generate_and_extract_glb",
+                      image=clean, multiimages=[], is_multiimage=False,
+                      seed=random.randint(0, 2**31 - 1),
+                      ss_guidance_strength=7.5, ss_sampling_steps=12,
+                      slat_guidance_strength=3.0, slat_sampling_steps=12,
+                      multiimage_algo="stochastic", mesh_simplify=0.95, texture_size=tex)
         glb = result[-1] if isinstance(result, (list, tuple)) else result
         glb = glb["path"] if isinstance(glb, dict) else glb
         shutil.copy(glb, OUT / f"{job_id}.glb")
@@ -74,9 +76,11 @@ def run(job_id, image_path, quality):
     except Exception as e:
         print("job failed:", repr(e), flush=True)
         text = str(e)
-        if "quota" in text.lower():
+        if "larger than the maximum" in text.lower():
+            text = "এই AI পেজ ফ্রি সীমার চেয়ে বেশি GPU সময় চায়।\n" + text
+        elif "quota" in text.lower():
             text = "আজকের ফ্রি GPU সময় শেষ। কাল আবার চেষ্টা করুন।\n" + text
-        job.update(state="error", step=text[:400] or "AI সার্ভার কাজটি করতে পারেনি। পরে আবার চেষ্টা করুন।")
+        job.update(state="error", step=text[:500] or "AI সার্ভার কাজটি করতে পারেনি। পরে আবার চেষ্টা করুন।")
     finally:
         Path(image_path).unlink(missing_ok=True)
 
