@@ -1,5 +1,5 @@
-fastapi==0.168.4
-uvicorn==0.54.0
-python-multipart==0.0.32
+fastapi
+uvicorn
+python-multipart
 gradio_client==2.7.2
-pillow==13.0.0.post1
+pillow
