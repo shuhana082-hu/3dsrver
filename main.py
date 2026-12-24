@@ -1,5 +1,5 @@
 """ছবি থেকে 3D: Render-এ চলা ওয়েব সার্ভার। AI-এর কাজ হয় Hugging Face Space-এ।"""
-import io, os, shutil, tempfile, threading, time, uuid, hmac
+import io, os, random, shutil, tempfile, threading, time, uuid, hmac
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -41,22 +41,33 @@ def run(job_id, image_path, quality):
     try:
         job.update(state="running", step="AI সার্ভারে সংযোগ হচ্ছে")
         client = Client(SPACE, token=TOKEN, verbose=False)
-        client.predict(api_name="/start_session")
+        api = client.view_api(return_format="dict", print_info=False)["named_endpoints"]
+        print("AI endpoints:", {k: [p.get("parameter_name") for p in v["parameters"]] for k, v in api.items()}, flush=True)
+
+        def call(name, **values):
+            # AI পেজ যে ঘরগুলো চায় শুধু সেগুলোই পাঠানো হয়, বাকিগুলো তার নিজের ডিফল্ট
+            if name not in api:
+                raise RuntimeError(f"AI পেজে {name} নেই। আছে: {', '.join(api)}")
+            wanted = [p.get("parameter_name") for p in api[name]["parameters"]]
+            return client.predict(api_name=name, **{k: v for k, v in values.items() if k in wanted})
+
+        if "/start_session" in api:
+            call("/start_session")
         job["step"] = "ছবির পেছনের অংশ সরানো হচ্ছে"
-        clean = client.predict(handle_file(image_path), api_name="/preprocess_image")
-        clean = clean["path"] if isinstance(clean, dict) else clean
+        clean = handle_file(image_path)
+        if "/preprocess_image" in api:
+            out = call("/preprocess_image", image=clean, input=clean)
+            clean = handle_file(out["path"] if isinstance(out, dict) else out)
         job["step"] = "3D আকৃতি তৈরি হচ্ছে (লাইনে অপেক্ষা হতে পারে)"
-        seed = client.predict(True, 0, api_name="/get_seed")
         res, faces, tex = ("512", 100000, 1024) if quality == "fast" else ("1024", 300000, 2048)
-        client.predict(
-            handle_file(clean), seed, res,
-            7.5, 0.7, 12, 5.0,
-            7.5, 0.5, 12, 3.0,
-            1.0, 0.0, 12, 3.0,
-            api_name="/image_to_3d",
-        )
+        call("/image_to_3d", image=clean, seed=random.randint(0, 2**31 - 1), resolution=res,
+             ss_guidance_strength=7.5, ss_guidance_rescale=0.7, ss_sampling_steps=12, ss_rescale_t=5.0,
+             shape_slat_guidance_strength=7.5, shape_slat_guidance_rescale=0.5,
+             shape_slat_sampling_steps=12, shape_slat_rescale_t=3.0,
+             tex_slat_guidance_strength=1.0, tex_slat_guidance_rescale=0.0,
+             tex_slat_sampling_steps=12, tex_slat_rescale_t=3.0)
         job["step"] = "রং বসিয়ে GLB ফাইল বানানো হচ্ছে"
-        result = client.predict(faces, tex, api_name="/extract_glb")
+        result = call("/extract_glb", decimation_target=faces, texture_size=tex)
         glb = result[-1]
         glb = glb["path"] if isinstance(glb, dict) else glb
         shutil.copy(glb, OUT / f"{job_id}.glb")
@@ -72,7 +83,7 @@ def run(job_id, image_path, quality):
 
 
 def cleanup():
-    old = time.time() - 3600
+    old = time.time() - 6 * 3600
     for key, job in list(jobs.items()):
         if job["time"] < old and job["state"] in ("done", "error"):
             (OUT / f"{key}.glb").unlink(missing_ok=True)
